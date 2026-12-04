@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Link from "next/link";
+import { Suspense } from "react";
 import "./globals.css";
+import Nav, { NavLinks } from "./Nav";
 import SiteFooter from "./SiteFooter";
 
 const geistSans = Geist({
@@ -25,9 +26,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         <nav className="top-nav" aria-label="Main">
           <div className="container top-nav-inner">
-            <Link href="/">Dashboard</Link>
-            <Link href="/leads">Leads</Link>
-            <Link href="/about">About</Link>
+            {/* usePathname suspends on /leads/[id] ids not prerendered
+                (cacheComponents), so the fallback shows the same links unhighlighted. */}
+            <Suspense fallback={<NavLinks pathname={null} />}>
+              <Nav />
+            </Suspense>
           </div>
         </nav>
         {children}
