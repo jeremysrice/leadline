@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Lead } from "@/lib/types";
 import LeadRows from "./LeadRows";
 import LeadBoard from "./LeadBoard";
@@ -47,6 +47,8 @@ export default function LeadView({ leads: initialLeads }: { leads: Lead[] }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("newest");
   const [view, setView] = useState<View>("list");
+  // The empty-state CTA focuses the add form's name field.
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   // Runs once on mount: restore saved leads, if any.
   useEffect(() => {
@@ -103,7 +105,10 @@ export default function LeadView({ leads: initialLeads }: { leads: Lead[] }) {
 
   return (
     <>
-      <AddLeadForm onAdd={(lead) => setLeads((prev) => [...prev, lead])} />
+      <AddLeadForm
+        onAdd={(lead) => setLeads((prev) => [...prev, lead])}
+        nameInputRef={nameInputRef}
+      />
 
       <div className="lead-controls">
         <div className="control-group" role="group" aria-label="Filter by status">
@@ -152,7 +157,21 @@ export default function LeadView({ leads: initialLeads }: { leads: Lead[] }) {
         </div>
       </div>
 
-      {visible.length === 0 ? (
+      {leads.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-state-card">
+            <h2 className="empty-state-title">No leads yet</h2>
+            <p className="empty-state-text">Add your first lead to start tracking quotes.</p>
+            <button
+              type="button"
+              className="add-lead-btn"
+              onClick={() => nameInputRef.current?.focus()}
+            >
+              Add your first lead
+            </button>
+          </div>
+        </div>
+      ) : visible.length === 0 ? (
         <p className="leads-status">No leads match this filter.</p>
       ) : view === "list" ? (
         <LeadRows

@@ -3,7 +3,13 @@
 import { useId, useState } from "react";
 import type { Lead } from "@/lib/types";
 
-export default function AddLeadForm({ onAdd }: { onAdd: (lead: Lead) => void }) {
+type Props = {
+  onAdd: (lead: Lead) => void;
+  // Lets the parent focus the name field (e.g. from the empty-state CTA).
+  nameInputRef?: React.Ref<HTMLInputElement>;
+};
+
+export default function AddLeadForm({ onAdd, nameInputRef }: Props) {
   const [customerName, setCustomerName] = useState("");
   const [service, setService] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -44,6 +50,7 @@ export default function AddLeadForm({ onAdd }: { onAdd: (lead: Lead) => void }) 
         <label htmlFor={`${id}-name`}>Customer name</label>
         <input
           id={`${id}-name`}
+          ref={nameInputRef}
           value={customerName}
           onChange={(e) => setCustomerName(e.target.value)}
           required
