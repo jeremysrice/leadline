@@ -27,6 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <div className="container top-nav-inner">
             <Link href="/">Dashboard</Link>
             <Link href="/leads">Leads</Link>
+            <Link href="/about">About</Link>
           </div>
         </nav>
         {children}
