@@ -43,6 +43,24 @@ async function serverError(res: Response): Promise<string> {
   return `Error ${res.status}${res.statusText ? `: ${res.statusText}` : ""}`;
 }
 
+// Our own server. It calls the weather service with its own API key, so no
+// key is ever sent to the browser.
+const WEATHER_URL = "http://localhost:4000/api/weather";
+
+type Weather = { city: string; temperature: number; description: string };
+
+// True if the server's reply has the three fields we display.
+function isWeather(value: unknown): value is Weather {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "city" in value && typeof value.city === "string" &&
+    "temperature" in value && typeof value.temperature === "number" &&
+    Number.isFinite(value.temperature) &&
+    "description" in value && typeof value.description === "string"
+  );
+}
+
 export default function TasksPage() {
   const router = useRouter();
   const [state, setState] = useState<State>({ status: "loading" });
@@ -53,6 +71,12 @@ export default function TasksPage() {
   // re-render that disables the button.
   const creatingRef = useRef(false);
   const id = useId();
+  const [city, setCity] = useState("");
+  const [weather, setWeather] = useState<Weather | null>(null);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  // Same double-submit guard as the task form.
+  const weatherLoadingRef = useRef(false);
 
   // Runs once on mount: fetch the tasks.
   useEffect(() => {
@@ -137,6 +161,39 @@ export default function TasksPage() {
     router.replace("/login");
   }
 
+  async function handleWeather(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const trimmed = city.trim();
+    if (trimmed === "" || weatherLoadingRef.current) return;
+
+    weatherLoadingRef.current = true;
+    setWeatherLoading(true);
+    setWeatherError(null);
+    try {
+      // URLSearchParams encodes the city, so "São Paulo" or "a&b" are sent safely.
+      const params = new URLSearchParams({ city: trimmed });
+      const res = await fetch(`${WEATHER_URL}?${params}`);
+      if (!res.ok) {
+        setWeather(null);
+        setWeatherError(await serverError(res));
+        return;
+      }
+      const data: unknown = await res.json().catch(() => null);
+      if (!isWeather(data)) {
+        setWeather(null);
+        setWeatherError("Unexpected response from the weather server.");
+        return;
+      }
+      setWeather(data);
+    } catch {
+      setWeather(null);
+      setWeatherError("Could not reach the weather server.");
+    } finally {
+      weatherLoadingRef.current = false;
+      setWeatherLoading(false);
+    }
+  }
+
   return (
     <main>
       <div className="container">
@@ -189,6 +246,42 @@ export default function TasksPage() {
               ))}
             </ul>
           ))}
+
+        <section aria-label="Weather">
+          <h2>Weather</h2>
+          <form className="add-lead-form" onSubmit={handleWeather} aria-label="Check weather">
+            <div className="form-field">
+              <label htmlFor={`${id}-city`}>City</label>
+              <input
+                id={`${id}-city`}
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              className="add-lead-btn"
+              disabled={weatherLoading || city.trim() === ""}
+            >
+              {weatherLoading ? "Checking..." : "Get weather"}
+            </button>
+          </form>
+          {/* aria-live: screen readers announce each new result or error. */}
+          <div aria-live="polite">
+            {weatherLoading ? (
+              <p className="leads-status">Loading weather…</p>
+            ) : weatherError ? (
+              <p className="leads-error">{weatherError}</p>
+            ) : weather ? (
+              <p className="leads-status">
+                {weather.city}: {Math.round(weather.temperature)}° — {weather.description}
+              </p>
+            ) : (
+              <p className="leads-status">Enter a city</p>
+            )}
+          </div>
+        </section>
       </div>
     </main>
   );
