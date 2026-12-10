@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 
 type Task = { id: string | number; title: string };
@@ -11,8 +12,47 @@ type State =
   | { status: "error"; message: string; httpStatus?: number }
   | { status: "success"; tasks: Task[] };
 
+const TOKEN_KEY = "token";
+
+// True if the server's reply looks like a task we can display.
+function isTask(value: unknown): value is Task {
+  return (
+    !!value && typeof value === "object" && "title" in value && typeof value.title === "string"
+  );
+}
+
+// Gets the server's own error message from a failed response: a JSON
+// `error` or `message` field, or a plain-text body. If there's neither,
+// it falls back to the status code.
+async function serverError(res: Response): Promise<string> {
+  const text = await res.text().catch(() => "");
+  try {
+    const data: unknown = JSON.parse(text);
+    if (data && typeof data === "object") {
+      if ("error" in data && typeof data.error === "string" && data.error) return data.error;
+      if ("message" in data && typeof data.message === "string" && data.message) {
+        return data.message;
+      }
+    }
+  } catch {
+    // Not JSON: try the plain-text body below.
+  }
+  if (res.headers.get("content-type")?.startsWith("text/plain") && text.trim()) {
+    return text.trim();
+  }
+  return `Error ${res.status}${res.statusText ? `: ${res.statusText}` : ""}`;
+}
+
 export default function TasksPage() {
+  const router = useRouter();
   const [state, setState] = useState<State>({ status: "loading" });
+  const [title, setTitle] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  // A ref updates at once, so it blocks a second submit fired before the
+  // re-render that disables the button.
+  const creatingRef = useRef(false);
+  const id = useId();
 
   // Runs once on mount: fetch the tasks.
   useEffect(() => {
@@ -49,10 +89,61 @@ export default function TasksPage() {
     return () => controller.abort();
   }, []);
 
+  async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const trimmed = title.trim();
+    if (trimmed === "" || creatingRef.current) return;
+
+    creatingRef.current = true;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const res = await apiFetch("/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: trimmed }),
+      });
+      if (!res.ok) {
+        setCreateError(await serverError(res));
+        return;
+      }
+      const data: unknown = await res.json().catch(() => null);
+      if (!isTask(data)) {
+        setCreateError(
+          "The server accepted the request but didn't send the task back. Reload the page to check.",
+        );
+        return;
+      }
+      // Only now, with the server's saved copy in hand, add it to the list.
+      setState((prev) =>
+        prev.status === "success" ? { ...prev, tasks: [...prev.tasks, data] } : prev,
+      );
+      setTitle("");
+    } catch {
+      // No response at all (server down, CORS), so there's no server error to show.
+      setCreateError("Could not reach the server. The task may not have been saved.");
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  }
+
+  function handleLogout() {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // Storage unavailable: nothing to clear.
+    }
+    router.replace("/login");
+  }
+
   return (
     <main>
       <div className="container">
         <h1 className="page-title">Tasks</h1>
+        <button type="button" className="control-btn" onClick={handleLogout}>
+          Log out
+        </button>
 
         {state.status === "loading" && (
           <p className="leads-status">Loading tasks…</p>
@@ -64,6 +155,28 @@ export default function TasksPage() {
               ? `Error ${state.httpStatus}: ${state.message}`
               : state.message}
           </p>
+        )}
+
+        {state.status === "success" && (
+          <form className="add-lead-form" onSubmit={handleCreate} aria-label="Add a task">
+            <div className="form-field">
+              <label htmlFor={`${id}-title`}>Title</label>
+              <input
+                id={`${id}-title`}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                required
+              />
+            </div>
+            <button type="submit" className="add-lead-btn" disabled={creating || title.trim() === ""}>
+              {creating ? "Adding..." : "Add task"}
+            </button>
+            {createError && (
+              <p className="leads-error" role="alert">
+                {createError}
+              </p>
+            )}
+          </form>
         )}
 
         {state.status === "success" &&
