@@ -4,7 +4,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 
-type Task = { id: string | number; title: string };
+// The server identifies tasks by _id (a string), not id.
+type Task = { _id: string; title: string; imageUrl?: string };
 
 // One state value, so the page is always in exactly one of the three states.
 type State =
@@ -58,6 +59,115 @@ function isWeather(value: unknown): value is Weather {
     "temperature" in value && typeof value.temperature === "number" &&
     Number.isFinite(value.temperature) &&
     "description" in value && typeof value.description === "string"
+  );
+}
+
+// The API server. Relative image URLs it returns (like "/uploads/a.jpg")
+// live there, not on this Next.js app.
+const API_ORIGIN = "http://localhost:4000";
+
+// Turns a task's imageUrl into a safe <img src>. Relative paths resolve
+// against the API server; anything that isn't http(s) is ignored.
+function imageSrc(imageUrl: unknown): string | null {
+  if (typeof imageUrl !== "string" || imageUrl === "") return null;
+  try {
+    const url = new URL(imageUrl, API_ORIGIN);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// One task, with its photo and its own upload state, so uploading to one
+// task doesn't lock or show errors on the others.
+function TaskItem({ task, onUpdate }: { task: Task; onUpdate: (task: Task) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Blocks a second click fired before the re-render that disables the button.
+  const uploadingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const src = imageSrc(task.imageUrl);
+
+  async function handleUpload() {
+    if (!file || uploadingRef.current) return;
+
+    uploadingRef.current = true;
+    setUploading(true);
+    setError(null);
+    try {
+      const body = new FormData();
+      body.append("image", file);
+      // No Content-Type header: the browser sets multipart/form-data and
+      // its boundary itself. Setting it by hand would break the upload.
+      const res = await apiFetch(`/tasks/${encodeURIComponent(task._id)}/image`, {
+        method: "POST",
+        body,
+      });
+      if (!res.ok) {
+        setError(await serverError(res));
+        return;
+      }
+      const data: unknown = await res.json().catch(() => null);
+      const imageUrl =
+        data && typeof data === "object" && "imageUrl" in data ? data.imageUrl : null;
+      if (typeof imageUrl !== "string" || imageUrl === "") {
+        setError(
+          "The server accepted the photo but didn't send back its imageUrl. Reload the page to check.",
+        );
+        return;
+      }
+      // Use the server's copy of the task if it sent one, else just the new imageUrl.
+      onUpdate(isTask(data) ? { ...task, ...data, imageUrl } : { ...task, imageUrl });
+      setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    } catch {
+      // No response at all (server down, CORS), so there's no server error to show.
+      setError("Could not reach the server. The photo may not have been uploaded.");
+    } finally {
+      uploadingRef.current = false;
+      setUploading(false);
+    }
+  }
+
+  return (
+    <li>
+      {task.title}
+      {src && (
+        <div>
+          {/* A plain <img>: next/image would need the API server added to
+              images.remotePatterns in next.config.ts. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={`Photo for ${task.title}`} width={160} />
+        </div>
+      )}
+      <div>
+        <label htmlFor={inputId}>Photo</label>{" "}
+        <input
+          id={inputId}
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          disabled={uploading}
+        />
+        <button
+          type="button"
+          className="control-btn"
+          onClick={handleUpload}
+          disabled={!file || uploading}
+          aria-label={`Upload photo for ${task.title}`}
+        >
+          {uploading ? "Uploading..." : "Upload"}
+        </button>
+      </div>
+      {error && (
+        <p className="leads-error" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
   );
 }
 
@@ -161,6 +271,15 @@ export default function TasksPage() {
     router.replace("/login");
   }
 
+  // Swaps in a task the server has just confirmed (e.g. after a photo upload).
+  function handleTaskUpdate(updated: Task) {
+    setState((prev) =>
+      prev.status === "success"
+        ? { ...prev, tasks: prev.tasks.map((t) => (t._id === updated._id ? updated : t)) }
+        : prev,
+    );
+  }
+
   async function handleWeather(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmed = city.trim();
@@ -242,7 +361,7 @@ export default function TasksPage() {
           ) : (
             <ul>
               {state.tasks.map((task, i) => (
-                <li key={task.id ?? i}>{task.title}</li>
+                <TaskItem key={task._id ?? i} task={task} onUpdate={handleTaskUpdate} />
               ))}
             </ul>
           ))}
